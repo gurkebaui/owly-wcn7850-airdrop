@@ -3,5 +3,6 @@ ath12k-build/
 owly/
 *.rpm
 owly-gui.log
+directdrop.log
 __pycache__/
 *.py[cod]

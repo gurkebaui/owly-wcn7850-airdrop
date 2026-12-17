@@ -33,11 +33,14 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
+
+from directdrop_tab import DirectDropTab
 
 BASE_DIR = Path(__file__).resolve().parent
 LOAD_DRIVER_SCRIPT = BASE_DIR / "04-load-patched-ath12k.sh"
@@ -230,6 +233,7 @@ class OwlyWindow(QMainWindow):
         self._send_last_reason: str = ""
         self._send_last_code: int = 0
         self._close_after_radio_stop: bool = False
+        self._close_after_link_stop: bool = False
 
         self._stop_kill_timer = QTimer(self)
         self._stop_kill_timer.setSingleShot(True)
@@ -251,6 +255,12 @@ class OwlyWindow(QMainWindow):
         root = QVBoxLayout(central)
         root.setSpacing(10)
         root.setContentsMargins(12, 12, 12, 12)
+
+        self.tabs = QTabWidget()
+        airdrop_page = QWidget()
+        airdrop_layout = QVBoxLayout(airdrop_page)
+        airdrop_layout.setSpacing(10)
+        airdrop_layout.setContentsMargins(6, 6, 6, 6)
 
         # 1. System & Driver bar
         sys_box = QGroupBox("System & Treiber")
@@ -297,7 +307,7 @@ class OwlyWindow(QMainWindow):
         self.btn_restore_stock.clicked.connect(self._on_restore_stock)
         actions_row.addWidget(self.btn_restore_stock)
         sys_layout.addLayout(actions_row)
-        root.addWidget(sys_box)
+        airdrop_layout.addWidget(sys_box)
 
         # 2. Radio control bar
         radio_box = QGroupBox("AirDrop-Radio (awdl0)")
@@ -322,7 +332,7 @@ class OwlyWindow(QMainWindow):
         self.chk_auto_receive.setChecked(True)
         radio_row.addWidget(self.chk_auto_receive)
         radio_row.addStretch(1)
-        root.addWidget(radio_box)
+        airdrop_layout.addWidget(radio_box)
 
         # 3. Main split workspace: Receive | Send
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -448,9 +458,9 @@ class OwlyWindow(QMainWindow):
         splitter.addWidget(send_box)
 
         splitter.setSizes([440, 600])
-        root.addWidget(splitter, 1)
+        airdrop_layout.addWidget(splitter, 1)
 
-        # 4. Log drawer
+        # 4. Log drawer (built before DirectDropTab so startup messages appear in log_view)
         log_box = QGroupBox("Protokoll")
         log_layout = QVBoxLayout(log_box)
         self.log_view = QPlainTextEdit()
@@ -465,6 +475,16 @@ class OwlyWindow(QMainWindow):
         btn_clear_log.clicked.connect(self.log_view.clear)
         log_tools.addWidget(btn_clear_log)
         log_layout.addLayout(log_tools)
+
+        self.tabs.addTab(airdrop_page, "Apple AirDrop (Owly)")
+        self.directdrop_tab = DirectDropTab(
+            BASE_DIR,
+            self._log,
+            is_airdrop_active_cb=lambda: self.radio_proc is not None,
+            stop_airdrop_cb=self._stop_radio_then,
+        )
+        self.tabs.addTab(self.directdrop_tab, "DirectDrop (Linux ↔ Linux · 5 GHz)")
+        root.addWidget(self.tabs, 1)
         root.addWidget(log_box)
 
         quit_act = QAction("Beenden", self)
@@ -688,6 +708,23 @@ class OwlyWindow(QMainWindow):
     def _start_radio(self) -> None:
         if self.radio_proc is not None:
             return
+        if self.directdrop_tab.is_link_active():
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("DirectDrop-Link aktiv")
+            box.setText(
+                "DirectDrop (Wi-Fi Direct) nutzt aktuell die WLAN-Karte.\n"
+                "Soll der DirectDrop-Link zuerst getrennt und dann AirDrop gestartet werden?"
+            )
+            btn_stop = box.addButton(
+                "DirectDrop trennen && starten", QMessageBox.ButtonRole.AcceptRole
+            )
+            box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(btn_stop)
+            box.exec()
+            if box.clickedButton() == btn_stop:
+                self.directdrop_tab.stop_link_async(self._start_radio)
+            return
         patched, _ = read_driver_state()
         if not patched:
             box = QMessageBox(self)
@@ -732,6 +769,13 @@ class OwlyWindow(QMainWindow):
         )
         proc.finished.connect(lambda code, _st, p=proc: self._on_radio_finished(code, p))
         proc.start(prog, cmd_args)
+
+    def _stop_radio_then(self, cb) -> None:
+        if self.radio_proc is None:
+            cb()
+            return
+        self._after_radio_stop_cb = cb
+        self._stop_radio()
 
     def _stop_radio(self) -> None:
         self._stop_receive()
@@ -1302,6 +1346,27 @@ class OwlyWindow(QMainWindow):
             self.radio_proc.kill()
             self.radio_proc.waitForFinished(1000)
 
+        if self.directdrop_tab.is_link_active() and not self._close_after_link_stop:
+            reply = QMessageBox.question(
+                self,
+                "DirectDrop-Link aktiv",
+                "Der DirectDrop-Link (Wi-Fi Direct) ist noch aktiv.\n"
+                "Soll er beim Beenden sauber getrennt werden?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply == QMessageBox.StandardButton.Cancel:
+                event.ignore()
+                return
+            if reply == QMessageBox.StandardButton.Yes:
+                self._close_after_link_stop = True
+                self.directdrop_tab.stop_link_async(lambda: QTimer.singleShot(0, self.close))
+                event.ignore()
+                return
+
+        self.directdrop_tab.shutdown()
         self._status_timer.stop()
         if self.wifi_probe_proc is not None:
             self.wifi_probe_proc.waitForFinished(500)

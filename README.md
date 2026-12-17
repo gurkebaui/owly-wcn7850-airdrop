@@ -27,6 +27,9 @@ Tested on Fedora Linux 45 (kernels `7.3.8` & `7.3.9`, Secure Boot disabled, SELi
   - Direct `--mac` targeting (skips crowded mDNS/peer scans for port `8770` Apple receivers).
   - Drag & Drop file list.
 - **Persistent Log:** Writes diagnostics to `owly-gui.log`.
+- **DirectDrop Tab (Linux ↔ Linux · 5 GHz Wi-Fi Direct & LAN):**
+  - Integrated second tab (`DirectDrop`) for high-speed file and folder transfers between two Linux laptops (compatible across Qualcomm WCN7850 and Intel `iwlwifi`) while keeping normal Wi-Fi connected and bypassing school/campus client isolation.
+  - Uses native NetworkManager Wi-Fi Direct P2P (`org.freedesktop.NetworkManager.Device.WifiP2P` + `AddAndActivateConnection2` without root prompts in normal use) via `directdrop-link.sh`, streams files and folders directly in 1 MiB chunks (`TCP 9470` / `UDP 9471`) with SHA-256 verification, and automatically prevents radio conflicts with `owly`.
 
 ---
 
@@ -35,7 +38,9 @@ Tested on Fedora Linux 45 (kernels `7.3.8` & `7.3.9`, Secure Boot disabled, SELi
 | File / Folder | Purpose |
 | --- | --- |
 | `ath12k-wcn7850-airdrop.patch` | Minimal 4-file `ath12k` patch against Linux `v7.3.8` (`dp.h`, `dp_htt.c`, `mac.c`, `wifi7/hw.c`) |
-| `owly_gui.py` / `launch-airdrop-ui.sh` | PySide6 desktop GUI and launcher |
+| `owly_gui.py` / `launch-airdrop-ui.sh` | PySide6 desktop GUI (Apple AirDrop + DirectDrop tabs) and launcher |
+| `directdrop_tab.py` / `directdrop_core.py` | DirectDrop PySide6 tab widget and high-speed HTTP/tar streaming + UDP discovery engine |
+| `directdrop-link.sh` | Sets up/tears down Wi-Fi Direct P2P (`10.213.42.1`/`10.213.42.2`) via NetworkManager `WifiP2P` D-Bus beside active Wi-Fi |
 | `01-install-owly.sh` | Installs `owly`, `hostapd`, `/etc/owly/` configs, checks firewalld (TCP `8771`), runs `owly doctor` |
 | `02-test-monitor-rx.sh` / `03-test-monitor-tuned.sh` | Monitor RX verification scripts |
 | `04-load-patched-ath12k.sh` | RAM-only loader (`insmod`) with SELinux `modules_object_t` staging, kernel-update auto-rebuild, and stock rollback |
